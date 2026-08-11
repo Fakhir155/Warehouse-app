@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Warehouse Segregation Portal</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #f0f2f5; margin: 0; padding: 12px; }
+        .app-card { max-width: 700px; background: #ffffff; padding: 20px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.1); margin: auto; }
+        h2, h3 { text-align: center; color: #1a252f; margin-top: 5px; }
+        .form-group { margin-bottom: 12px; }
+        label { font-weight: 600; display: block; margin-bottom: 4px; color: #2c3e50; font-size: 14px; }
+        input[type="text"], input[type="number"], input[type="file"] { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 15px; }
+        .readonly-input { background-color: #e9ecef; font-weight: bold; color: #007bff; }
+        .btn { width: 100%; border: none; padding: 12px; font-size: 15px; border-radius: 6px; cursor: pointer; font-weight: bold; margin-top: 8px; }
+        .btn-save { background-color: #28a745; color: white; }
+        .btn-export { background-color: #007bff; color: white; }
+        .status-msg { margin-top: 10px; padding: 10px; border-radius: 6px; display: none; text-align: center; font-weight: bold; }
+        .status-success { background-color: #d4edda; color: #155724; }
+        .status-error { background-color: #f8d7da; color: #721c24; }
+        .table-container { margin-top: 15px; overflow-x: auto; border: 1px solid #dee2e6; border-radius: 6px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; }
+        th, td { border: 1px solid #dee2e6; padding: 8px; text-align: center; vertical-align: middle; }
+        th { background-color: #343a40; color: white; }
+        .img-preview { width: 40px; height: 40px; object-fit: cover; margin: 2px; border-radius: 4px; cursor: pointer; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+
+<div class="app-card">
+    <h2>Warehouse Segregation (Cloud Sync)</h2>
+    <div id="statusBox" class="status-msg"></div>
+
+    <form id="segregationForm">
+        <div class="form-group">
+            <label>Container No:</label>
+            <input type="text" id="containerNo" required placeholder="e.g. MSKU1234567">
+        </div>
+
+        <div class="form-group">
+            <label>Item Name / SKU:</label>
+            <input type="text" id="itemName" required placeholder="Item description">
+        </div>
+
+        <div class="form-group">
+            <label>Good Quantity:</label>
+            <input type="number" id="goodQty" value="0" min="0" oninput="calculateTotal()" required>
+        </div>
+
+        <div class="form-group">
+            <label>Damage Quantity:</label>
+            <input type="number" id="damageQty" value="0" min="0" oninput="calculateTotal()" required>
+        </div>
+
+        <div class="form-group">
+            <label>Haraj Quantity:</label>
+            <input type="number" id="harajQty" value="0" min="0" oninput="calculateTotal()" required>
+        </div>
+
+        <div class="form-group">
+            <label>Total Quantity (Auto Calculated):</label>
+            <input type="number" id="totalQty" value="0" class="readonly-input" readonly>
+        </div>
+
+        <div class="form-group">
+            <label>Attach Pictures (Camera / Gallery):</label>
+            <input type="file" id="itemPhotos" accept="image/*" multiple>
+        </div>
+
+        <button type="submit" id="submitBtn" class="btn btn-save">💾 Save to Cloud Sheet</button>
+    </form>
+
+    <hr style="margin:20px 0;">
+
+    <h3>Live Records (<span id="recordCount">0</span>)</h3>
+    <button onclick="fetchCloudData()" class="btn btn-export" style="background:#17a2b8;">🔄 Refresh Data</button>
+    <button onclick="exportToCSV()" class="btn btn-export">📥 Download Excel Sheet</button>
+
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Container</th>
+                    <th>Item</th>
+                    <th>Good</th>
+                    <th>Damage</th>
+                    <th>Haraj</th>
+                    <th>Total</th>
+                    <th>Photos</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="recordsTableBody">
+                <tr><td colspan="9">Loading data from Google Sheet...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    // Paste your Google Web App URL here
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyRtHJjKbaXOCh_IOo3s7cjtXrSYJyroKkaHXylesV_hu7ky6GNefsXeaTne-kVlpgL/exec"; 
+
+    document.addEventListener("DOMContentLoaded", fetchCloudData);
+
+    function calculateTotal() {
+        const good = parseInt(document.getElementById('goodQty').value) || 0;
+        const damage = parseInt(document.getElementById('damageQty').value) || 0;
+        const haraj = parseInt(document.getElementById('harajQty').value) || 0;
+        document.getElementById('totalQty').value = good + damage + haraj;
+    }
+
+    function showStatus(msg, isError = false) {
+        const box = document.getElementById('statusBox');
+        box.innerText = msg;
+        box.className = 'status-msg ' + (isError ? 'status-error' : 'status-success');
+        box.style.display = 'block';
+        setTimeout(() => { box.style.display = 'none'; }, 4000);
+    }
+
+    function processImages(files) {
+        return Promise.all(Array.from(files).map(file => {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = new Image();
+                    img.onload = function() {
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        const maxWidth = 300;
+                        const scale = maxWidth / img.width;
+                        canvas.width = maxWidth;
+                        canvas.height = img.height * scale;
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        resolve(canvas.toDataURL('image/jpeg', 0.5));
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }));
+    }
+
+    document.getElementById('segregationForm').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        const btn = document.getElementById('submitBtn');
+        btn.disabled = true;
+        btn.innerText = "Saving to Google Sheet...";
+
+        const photoFiles = document.getElementById('itemPhotos').files;
+        let photoBase64Array = [];
+        if (photoFiles.length > 0) {
+            photoBase64Array = await processImages(photoFiles);
+        }
+
+        const payload = {
+            id: Date.now(),
+            timestamp: new Date().toLocaleString(),
+            containerNo: document.getElementById('containerNo').value.trim(),
+            itemName: document.getElementById('itemName').value.trim(),
+            goodQty: document.getElementById('goodQty').value,
+            damageQty: document.getElementById('damageQty').value,
+            harajQty: document.getElementById('harajQty').value,
+            photos: photoBase64Array
+        };
+
+        try {
+            await fetch(SCRIPT_URL, {
+                method: "POST",
+                mode: "no-cors",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+
+            showStatus("✅ Saved successfully to Google Sheet!");
+            this.reset();
+            calculateTotal();
+            setTimeout(fetchCloudData, 1500);
+        } catch (err) {
+            showStatus("⚠️ Error saving data!", true);
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "💾 Save to Cloud Sheet";
+        }
+    });
+
+    async function fetchCloudData() {
+        try {
+            const res = await fetch(SCRIPT_URL);
+            const result = await res.json();
+            if (result.status === "success") {
+                renderTable(result.data);
+            }
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    function renderTable(records) {
+        document.getElementById('recordCount').innerText = records.length;
+        const tbody = document.getElementById('recordsTableBody');
+        tbody.innerHTML = '';
+
+        if (records.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9">No records in Google Sheet yet.</td></tr>';
+            return;
+        }
+
+        records.reverse().forEach(rec => {
+            let photosHTML = '';
+            if (rec.photos && rec.photos.length > 0) {
+                rec.photos.forEach(img => {
+                    photosHTML += <img src="${img}" class="img-preview" onclick="window.open('${img}')">;
+                });
+            } else {
+                photosHTML = '-';
+            }
+
+            let row = `<tr>
+                <td>${rec.timestamp}</td>
+                <td><b>${rec.containerNo}</b></td>
+                <td>${rec.itemName}</td>
+                <td style="color:green;">${rec.goodQty}</td>
+                <td style="color:red;">${rec.damageQty}</td>
+                <td style="color:orange;">${rec.harajQty}</td>
+                <td style="font-weight:bold; color:#007bff;">${rec.totalQty}</td>
+                <td>${photosHTML}</td>
+                <td><button onclick="deleteRecord('${rec.id}')" style="background:#dc3545; color:white; border:none; padding:3px 6px; border-radius:4px; cursor:pointer;">❌</button></td>
+            </tr>`;
+            tbody.innerHTML += row;
+        });
+    }
+
+    async function deleteRecord(id) {
+        if(confirm("Delete this record from Google Sheet?")) {
+            await fetch(SCRIPT_URL, {
+                method: "POST",
+                mode: "no-cors",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "delete", id: id })
+            });
+            showStatus("Record deletion requested.");
+            setTimeout(fetchCloudData, 1500);
+        }
+    }
+
+    function exportToCSV() {
+        window.open(SCRIPT_URL, '_blank');
+    }
+</script>
+
+</body>
+</html>
